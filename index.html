@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NEXUS SOC</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#000 radial-gradient(#333 1px,transparent 1px) 0 0/22px 22px;color:#fff;font:14px "IBM Plex Sans",system-ui}
+header{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px;border-bottom:1px solid #fff;background:#000}h1{font-size:18px;letter-spacing:.2em;margin:0 auto 0 0}
+button,input,select{background:#000;color:#fff;border:1px solid #777;padding:7px 12px;font:inherit}button:hover,.on{background:#fff;color:#000}
+main{padding:12px;display:grid;gap:12px}section{background:#000;border:1px solid #555;padding:12px;overflow:auto}.g{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+b.n{font-size:34px;display:block}table{width:100%;border-collapse:collapse}td{border-bottom:1px solid #333;padding:6px;vertical-align:top}pre{white-space:pre-wrap;word-break:break-all}.bar{height:8px;background:#fff}</style>
+<header><h1>NEXUS SOC</h1><span id=nav></span><input type=file id=f></header><p id=msg role=status style="margin:8px 12px"></p><main id=m></main>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const api=async(u,o)=>{const r=await fetch('/api/'+u,o),j=await r.json();if(!r.ok){$('msg').textContent=j.detail;throw j}return j};
+const table=r=>r.length?'<table>'+r.map(x=>'<tr>'+x.map(c=>'<td>'+c).join('')).join('')+'</table>':'Nothing yet. Upload a log file.';
+const box=(t,h)=>`<section><h3>${t}</h3>${h}</section>`;
+let page='Dashboard';
+const views={
+async Dashboard(){const[a,e,i,v]=await Promise.all(['alerts','events','incidents','evaluate'].map(u=>api(u)));
+return '<div class=g>'+[['Events (latest 500)',e.length],['Alerts',a.length],['Open incidents',i.filter(x=>x.status!='closed').length],['Highest risk',Math.max(0,...a.map(x=>x.risk))]].map(x=>box(x[0],`<b class=n>${x[1]}</b>`)).join('')+'</div><div class=g>'+
+box('Severity',['critical','high','medium','low'].map(s=>{const n=a.filter(x=>x.severity==s).length;return `${s} ${n}<div class=bar style=width:${a.length?100*n/a.length:0}%></div>`}).join(''))+
+box('Detection quality (labelled events)',v.labelled?`precision ${v.precision.toFixed(2)}<br>recall ${v.recall.toFixed(2)}<br>F1 ${v.f1.toFixed(2)}`:'No labelled events')+'</div>'+box('Recent alerts',table(a.slice(-8).reverse().map(x=>[esc(x.severity),esc(x.title),esc(x.technique),x.risk])))},
+async Alerts(){return box('Alerts',table((await api('alerts')).reverse().map(x=>[esc(x.severity),esc(x.title)+'<br>'+esc(x.why),esc(x.technique),x.risk,`<button onclick=inv(${x.id})>Investigate</button>`])))},
+async Logs(){return box('Log explorer',`<input placeholder="Search, then press Enter" onchange=find(this.value)><div id=r>${await logs('')}</div>`)},
+async Incidents(){return (await api('incidents')).reverse().map(x=>box(`Incident ${x.id}: ${esc(x.report.alert)} (risk ${x.report.risk})`,`<select onchange=setStatus(${x.id},this.value)>${['open','investigating','contained','closed'].map(s=>`<option ${s==x.status?'selected':''}>${s}`).join('')}</select><p>${esc(x.report.why)}<p>${esc(x.report.recommendation)}<pre>${esc(x.report.analysis)}</pre><details><summary>Full report and evidence</summary><pre>${esc(JSON.stringify(x.report,null,2))}</pre></details>`)).join('')||box('Incidents','Investigate an alert to open one.')},
+async Rules(){return box('Detection rules',table((await api('rules')).map(r=>[esc(r.title),esc(r.level),esc(r.technique),esc(JSON.stringify(r.detection))])))}};
+const logs=async q=>table((await api('events?q='+encodeURIComponent(q))).map(({id,...e})=>[id,esc(JSON.stringify(e))]));
+const find=async q=>$('r').innerHTML=await logs(q);
+async function show(p=page){page=p;$('nav').innerHTML=Object.keys(views).map(k=>`<button class=${k==p?'on':''} onclick="show('${k}')">${k}</button>`).join(' ');$('m').innerHTML=await views[p]()}
+async function inv(i){$('msg').textContent='Investigating';await api(`alerts/${i}/investigate`,{method:'POST'});$('msg').textContent='Incident opened';show('Incidents')}
+async function setStatus(i,s){await api(`incidents/${i}/status?status=${s}`,{method:'POST'});show()}
+$('f').onchange=async e=>{const d=new FormData();d.append('file',e.target.files[0]);const r=await api('upload',{method:'POST',body:d});$('msg').textContent=`${r.events} events, ${r.alerts} alerts`;e.target.value='';show()};
+show()
+</script>

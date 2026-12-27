@@ -1,0 +1,4 @@
+- {title: Brute force logon, level: high, technique: T1110, group_by: src_ip, threshold: 5, detection: {selection: {EventID: 4625}}}
+- {title: Encoded PowerShell, level: high, technique: T1059.001, detection: {selection: {"CommandLine|contains": [" -enc ", "-encodedcommand"]}}}
+- {title: Credential dumping tool, level: critical, technique: T1003, detection: {selection: {"CommandLine|contains": [mimikatz, sekurlsa]}}}
+- {title: New user account, level: medium, technique: T1136, detection: {selection: {EventID: 4720}}}

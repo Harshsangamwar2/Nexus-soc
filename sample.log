@@ -1,0 +1,9 @@
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4625, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 1}
+{"EventID": 4624, "src_ip": "203.0.113.7", "user": "admin", "host": "WS01", "label": 0}
+{"EventID": 1, "host": "WS01", "user": "admin", "CommandLine": "powershell.exe -enc SQBFAFgA", "label": 1}
+{"EventID": 4624, "src_ip": "10.0.0.5", "user": "asha", "host": "WS02", "label": 0}

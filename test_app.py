@@ -1,0 +1,15 @@
+import os,tempfile
+os.environ["SQLITE_PATH"]=tempfile.mktemp(); os.environ.pop("DATABASE_URL",None); os.environ.pop("ANTHROPIC_API_KEY",None)
+from fastapi.testclient import TestClient
+from app import app
+c=TestClient(app)
+def test_flow():
+    assert c.get("/").status_code==200
+    assert c.post("/api/upload",files={"file":("s",open("sample.log","rb"))}).json()=={"events":9,"alerts":2}
+    a=c.get("/api/alerts").json(); assert {x["technique"] for x in a}=={"T1110","T1059.001"}
+    i=c.post(f"/api/alerts/{a[0]['id']}/investigate").json()["id"]
+    rep=c.get("/api/incidents").json()[0]["report"]; assert len(rep["evidence"])==6 and len(rep["correlated_alerts"])==2
+    assert c.post(f"/api/incidents/{i}/status?status=closed").json()["status"]=="closed"
+    assert c.get("/api/evaluate").json()["f1"]==1
+    assert c.post("/api/upload",files={"file":("s",b"[broken")}).status_code==400
+    assert c.post("/api/rules",json={"title":"x"}).status_code==400
