@@ -13,3 +13,13 @@ def test_flow():
     assert c.get("/api/evaluate").json()["f1"]==1
     assert c.post("/api/upload",files={"file":("s",b"[broken")}).status_code==400
     assert c.post("/api/rules",json={"title":"x"}).status_code==400
+    rp=c.get("/api/report"); assert "attachment" in rp.headers["content-disposition"] and "T1110" in rp.text
+
+def test_agent_uses_tools(monkeypatch):
+    import app as m
+    replies=[[{"type":"tool_use","id":"t","name":"search_events","input":{"query":"admin"}}],[{"type":"text","text":"done"}]]
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"content":replies.pop(0)}
+    monkeypatch.setattr(m.httpx,"post",lambda *a,**k:R())
+    assert m.agent("k",{})==("done",["search_events admin"])
