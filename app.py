@@ -1,3 +1,4 @@
+from datetime import datetime,timezone
 import os,re,json,csv,io,sqlite3,collections,yaml,httpx
 from fastapi import FastAPI,UploadFile,HTTPException,Body
 from fastapi.responses import FileResponse,HTMLResponse
@@ -12,6 +13,7 @@ def sql(q,a=()):
         cur=c.cursor(); cur.execute(q,a); r=cur.fetchall() if cur.description else []; c.commit(); return r
     finally: c.close()
 sql(f"create table if not exists rec(id {'serial' if URL else 'integer'} primary key,kind text,data text)")
+def audit(actor,action): add("audit",dict(time=datetime.now(timezone.utc).isoformat(timespec="seconds"),actor=actor[:60] or "unnamed",action=action))
 def add(k,d): return sql("insert into rec(kind,data) values(?,?) returning id",(k,json.dumps(d)))[0][0]
 def rows(k): return [{**json.loads(d),"id":i} for i,d in sql("select id,data from rec where kind=? order by id",(k,))]
 def one(k,i):
@@ -77,8 +79,8 @@ def new_rule(r:dict=Body()):
 
 TOOLS=[{"name":"search_events","description":"Read-only text search of stored log events","input_schema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},
  {"name":"list_alerts","description":"Read-only list of all alerts","input_schema":{"type":"object","properties":{}}}]
-def agent(key,report):
-    msgs=[{"role":"user","content":"Investigate this alert. Use tools to check related activity, then report findings, evidence event ids, MITRE mapping, risk and recommended actions.\n"+json.dumps(report)[:20000]}]
+def agent(key,report,question="",history=()):
+    msgs=[*history,{"role":"user","content":(question and "Question: "+question+"\n")+"Investigate this alert. Use tools to check related activity, then report findings, evidence event ids, MITRE mapping, risk and recommended actions.\n"+json.dumps(report)[:20000]}]
     steps=[]
     for _ in range(5):
         r=httpx.post("https://api.anthropic.com/v1/messages",timeout=60,headers={"x-api-key":key,"anthropic-version":"2023-06-01"},json={"model":os.getenv("LLM_MODEL","claude-sonnet-5-6"),"max_tokens":1500,"tools":TOOLS,
@@ -93,7 +95,7 @@ def agent(key,report):
         msgs+=[{"role":"assistant","content":c},{"role":"user","content":out}]
     return "Agent hit its step limit; see rule-based findings",steps
 
-def investigate(alert):
+def investigate_facts(alert):
     ev=rows("event"); hit=[e for e in ev if e["id"] in alert["event_ids"]]
     keys=("src_ip","user","host"); seen={(k,e[k]) for e in hit for k in keys if e.get(k)}
     related=[e for e in ev if any((k,e.get(k)) in seen for k in keys)]
@@ -104,6 +106,9 @@ def investigate(alert):
     advice={"T1110":"Lock or reset the targeted account and block the source IP","T1059.001":"Isolate the host and review the decoded PowerShell","T1003":"Isolate the host and rotate credentials","T1136":"Verify the new account and disable it if unapproved"}
     report=dict(alert=alert["title"],technique=alert["technique"],risk=risk,why=alert["why"],evidence=hit,related=related[:50],correlated_alerts=sorted(set(linked)),iocs=iocs,
       recommendation=advice.get(alert["technique"],"Review the evidence and escalate if unexpected")+" (needs human approval)",analysis="Rule-based correlation; no LLM used")
+    return report
+def investigate(alert):
+    report=investigate_facts(alert)
     key=os.getenv("ANTHROPIC_API_KEY")
     if key:
         try:
@@ -113,11 +118,30 @@ def investigate(alert):
 @app.post("/api/alerts/{i}/investigate")
 def run(i:int):
     rep=investigate(one("alert",i))
+    audit("system",f"investigated alert {i}")
     return {"id":add("incident",dict(alert_id=i,status="open",severity=one("alert",i)["severity"],report=rep,history=["opened"]))}
 @app.post("/api/incidents/{i}/status")
 def status(i:int,status:str):
-    if status not in("open","investigating","contained","closed"): raise HTTPException(400,"Unknown status")
-    r=one("incident",i); r["status"]=status; r["history"].append(status); save(r); return r
+    if status not in("open","investigating","contained","resolved","false_positive","closed"): raise HTTPException(400,"Unknown status")
+    r=one("incident",i); r["status"]=status; r["history"].append(status); save(r); audit("analyst",f"incident {i} set to {status}"); return r
+@app.post("/api/alerts/{i}/chat")
+def chat(i:int,b:dict=Body()):
+    q=str(b.get("question","")).strip()[:1000]
+    if not q: raise HTTPException(400,"Ask a question")
+    al=one("alert",i); key=os.getenv("ANTHROPIC_API_KEY")
+    hist=[{"role":m["role"],"content":str(m["content"])[:4000]} for m in b.get("history",[])[-6:] if m.get("role") in("user","assistant") and m.get("content")]
+    rep=investigate_facts(al); audit("analyst",f"asked about alert {i}")
+    if not key: return {"answer":f"AI is off (ANTHROPIC_API_KEY not set), so this is the rule-based summary, not an answer to your question.\n{rep['why']}\nMITRE {rep['technique']}, risk {rep['risk']}. Evidence events: {[e['id'] for e in rep['evidence']]}.\nNext: {rep['recommendation']}"}
+    try: return {"answer":agent(key,rep,q,hist)[0]}
+    except Exception as x: raise HTTPException(502,f"AI request failed ({type(x).__name__})")
+@app.post("/api/incidents/{i}/decision")
+def decide(i:int,decision:str,analyst:str):
+    if decision not in("approved","rejected") or not analyst.strip(): raise HTTPException(400,"Enter your name and approve or reject")
+    r=one("incident",i)
+    if r.get("decision"): raise HTTPException(409,"Already decided")
+    r["decision"]=f"{decision} by {analyst[:60]} (simulated, nothing executed)"; save(r); audit(analyst,f"{decision} response for incident {i}"); return r
+@app.get("/api/audit")
+def audit_log(): return rows("audit")[-200:]
 @app.get("/api/evaluate")
 def evaluate():
     ev=[e for e in rows("event") if str(e.get("label")) in("0","1")]

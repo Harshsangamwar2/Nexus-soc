@@ -9,7 +9,11 @@ def test_flow():
     a=c.get("/api/alerts").json(); assert {x["technique"] for x in a}=={"T1110","T1059.001"}
     i=c.post(f"/api/alerts/{a[0]['id']}/investigate").json()["id"]
     rep=c.get("/api/incidents").json()[0]["report"]; assert len(rep["evidence"])==6 and len(rep["correlated_alerts"])==2
-    assert c.post(f"/api/incidents/{i}/status?status=closed").json()["status"]=="closed"
+    assert c.post(f"/api/incidents/{i}/status?status=resolved").json()["status"]=="resolved"
+    assert c.post(f"/api/incidents/{i}/decision?decision=approved&analyst=h").status_code==200
+    assert c.post(f"/api/incidents/{i}/decision?decision=rejected&analyst=h").status_code==409
+    assert "AI is off" in c.post(f"/api/alerts/{a[0]['id']}/chat",json={"question":"why"}).json()["answer"]
+    assert c.get("/api/audit").json()
     assert c.get("/api/evaluate").json()["f1"]==1
     assert c.post("/api/upload",files={"file":("s",b"[broken")}).status_code==400
     assert c.post("/api/rules",json={"title":"x"}).status_code==400
