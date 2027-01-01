@@ -7,14 +7,14 @@ b.n{font-size:34px;display:block}table{width:100%;border-collapse:collapse}td{bo
 .orb{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff,#666 40%,#000 75%);box-shadow:0 0 14px #fff;animation:o 3s ease-in-out infinite}
 @keyframes o{50%{transform:translate(6px,-4px) scale(1.15)}}@media(prefers-reduced-motion:reduce){.orb{animation:none}}svg{width:100%;height:auto}svg text{fill:#fff;font-size:12px}section{animation:in .5s both;transition:box-shadow .2s,border-color .2s}section:hover{border-color:#fff;box-shadow:0 0 18px #fff4}@keyframes in{from{opacity:0;transform:translateY(12px)}}
 header{position:relative;overflow:hidden}header:after{content:"";position:absolute;bottom:0;left:-30%;width:30%;height:2px;background:linear-gradient(90deg,transparent,#fff,transparent);animation:sw 3s linear infinite}@keyframes sw{to{left:100%}}
-.bar{transition:width .8s;animation:gr 1s}@keyframes gr{from{width:0}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}</style>
-<header><h1><i class=orb></i>NEXUS SOC</h1><span id=nav></span><input id=who placeholder="Analyst name" aria-label="Analyst name"><input type=file id=f aria-label="Log file"><button id=scan class=on>Scan file</button><a href=/api/report download><button>Download report</button></a></header><p id=msg role=status style="margin:8px 12px"></p><main id=m></main><canvas id=hud aria-hidden=true style="display:block;width:calc(100% - 24px);margin:0 12px 12px;border:1px solid #555;background:#000"></canvas>
+.bar{transition:width .8s;animation:gr 1s}@keyframes gr{from{width:0}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}.step{animation:in .4s both;border-left:2px solid #fff;padding:4px 10px;margin-left:6px}.step:before{content:"● "}.flag{background:#fff;color:#000}.v{font-size:20px;border:2px solid #fff;padding:8px 12px;display:inline-block}</style>
+<header><h1><i class=orb></i>NEXUS SOC</h1><span id=nav></span><input id=who placeholder="Analyst name" aria-label="Analyst name"><input type=file id=f aria-label="Log file"><button id=scan class=on>Scan file</button><a href=/api/report download><button>Download report</button></a></header><p id=msg role=status style="margin:8px 12px"></p><main id=m></main>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
 const api=async(u,o)=>{const r=await fetch('/api/'+u,o),j=await r.json();if(!r.ok){$('msg').textContent=j.detail;throw j}return j};
 const table=r=>r.length?'<table>'+r.map(x=>'<tr>'+x.map(c=>'<td>'+c).join('')).join('')+'</table>':'Nothing yet. Upload a log file.';
 const box=(t,h)=>`<section><h3>${t}</h3>${h}</section>`;
-let page='Dashboard';
+let page='Investigate';
 function graph(ev){const hosts=[...new Set(ev.map(e=>e.host).filter(Boolean))].slice(0,8),other=[...new Set(ev.flatMap(e=>[e.src_ip,e.user]).filter(Boolean))].slice(0,8);
 if(!hosts.length)return 'No host data yet. Scan a log file.';
 const y=(i,n)=>(i+1)*260/(n+1);let s='';
@@ -27,6 +27,9 @@ function ask(i){sel=i;talk=[];show('Chat')}
 async function send(q){if(!q.trim())return;$('msg').textContent='Thinking';const r=await api(`alerts/${sel}/chat`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,history:talk})});talk.push({role:'user',content:q},{role:'assistant',content:r.answer});$('msg').textContent='';show('Chat')}
 async function decide(i,d){await api(`incidents/${i}/decision?decision=${d}&analyst=${encodeURIComponent($('who').value)}`,{method:'POST'});show()}
 const views={
+async Investigate(){const list=(await api('incidents')).reverse().filter(x=>x.report.steps);
+if(!list.length)return box('Start here','<p>1. Choose a log file at the top.<p>2. Click <b>Scan file</b>.<p>The agent investigates every alert and shows its work here. Try sample.log from the repository.');
+return list.map(x=>{const r=x.report;return box(`${esc(r.alert)} · ${esc(r.technique)}`,`<p class=v>${esc(r.verdict)} · risk ${r.risk}/100</p><div class=g><div><h3>Agent steps</h3>${r.steps.map(([n,v],i)=>`<div class=step style=animation-delay:${i*.35}s><b>${esc(n)}</b><br>${esc(v)}</div>`).join('')}</div><div><h3>Evidence timeline (log order)</h3>${r.timeline.map(t=>`<pre class="${t.flag?'flag':''}">#${t.id} ${esc(t.text)}</pre>`).join('')}</div></div><h3>Why this score</h3>${r.risk_factors.map(esc).join('<br>')}<h3>What to do</h3>${esc(r.recommendation)}<p>${x.decision?esc(x.decision):`<button onclick="decide(${x.id},'approved')">Approve</button> <button onclick="decide(${x.id},'rejected')">Reject</button>`} <button onclick=ask(${x.alert_id})>Ask AI</button>`)}).join('')},
 async Chat(){return box(sel?`AI investigator: alert ${sel}`:'AI investigator',sel?talk.map(m=>`<pre><b>${m.role=='user'?'You':'NEXUS'}:</b> ${esc(m.content)}</pre>`).join('')+['Why was this alert generated?','What happened before and after?','What should I investigate next?'].map(q=>`<button onclick="send('${q}')">${q}</button>`).join(' ')+'<p><input aria-label=Question placeholder="Ask, then press Enter" style=width:100% onchange=send(this.value)>':'Open Alerts and click Ask AI.')},
 async Audit(){return box('Audit log',table((await api('audit')).reverse().map(x=>[esc(x.time),esc(x.actor),esc(x.action)])))},
 async Dashboard(){const[a,e,i,v]=await Promise.all(['alerts','events','incidents','evaluate'].map(u=>api(u)));
@@ -42,24 +45,6 @@ const find=async q=>$('r').innerHTML=await logs(q);
 async function show(p=page){page=p;$('nav').innerHTML=Object.keys(views).map(k=>`<button class="${k==p?'on':''}" onclick="show('${k}')">${k}</button>`).join(' ');$('m').innerHTML=await views[p]()}
 async function inv(i){$('msg').textContent='Investigating';await api(`alerts/${i}/investigate`,{method:'POST'});$('msg').textContent='Incident opened';show('Incidents')}
 async function setStatus(i,s){await api(`incidents/${i}/status?status=${s}`,{method:'POST'});show()}
-$('scan').onclick=async()=>{const file=$('f').files[0];if(!file){$('msg').textContent='Choose a log file first';return}$('msg').textContent='Scanning';const d=new FormData();d.append('file',file);const r=await api('upload',{method:'POST',body:d});$('msg').textContent=`${r.events} events, ${r.alerts} alerts`;$('f').value='';show('Dashboard')};
+$('scan').onclick=async()=>{const file=$('f').files[0];if(!file){$('msg').textContent='Choose a log file first';return}$('msg').textContent='Scanning';const d=new FormData();d.append('file',file);const r=await api('upload',{method:'POST',body:d});$('msg').textContent=`${r.events} events, ${r.alerts} alerts`;const done=(await api('incidents')).map(x=>x.alert_id);for(const a of await api('alerts'))if(!done.includes(a.id)){$('msg').textContent='Agent investigating: '+a.title;await api(`alerts/${a.id}/investigate`,{method:'POST'})}$('msg').textContent=`${r.events} events scanned, ${r.alerts} alerts investigated`;$('f').value='';show('Investigate')};
 show()
-</script>
-<script>
-(()=>{const c=$('hud'),x=c.getContext('2d'),T=Math.PI*2,still=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const line=(a,w=1)=>{x.strokeStyle=`rgba(255,255,255,${a})`;x.lineWidth=w;x.stroke()};
-const arc=(X,Y,r,a,b,o,w)=>{x.beginPath();x.arc(X,Y,r,a,b);line(o,w)};
-const oval=(X,Y,rx,ry,o)=>{x.beginPath();x.ellipse(X,Y,rx,ry,0,0,T);line(o)};
-function rings(X,Y,R,t){for(let i=0;i<3;i++)arc(X,Y,R-i*11,t*(i%2?-1:1)+i*2,t*(i%2?-1:1)+i*2+4.2,.9-i*.25,i?2:5);
-for(let i=0;i<60;i++){const a=i*T/60;x.beginPath();x.moveTo(X+Math.cos(a)*(R+6),Y+Math.sin(a)*(R+6));x.lineTo(X+Math.cos(a)*(R+(i%5?10:15)),Y+Math.sin(a)*(R+(i%5?10:15)));line(.4)}}
-function draw(ms){const t=ms/1000,W=c.width=c.clientWidth,H=c.height=W<700?480:240,n=W<700?1:3,w=W/n;
-let X=w/2,Y=H/(n==1?4:2),R=Math.min(w/3,n==1?95:90);
-rings(X,Y,R,t);for(let i=1;i<10;i++){x.beginPath();x.ellipse(X,Y,i*R*.055,i*R*.075,0,i%3+t*.2,i%3+t*.2+5);line(.6)}
-x.beginPath();const sy=Y+Math.sin(t*1.5)*R*.7;x.moveTo(X-R*.6,sy);x.lineTo(X+R*.6,sy);line(1,2);
-if(n==3)X=w*1.5;else Y=H*.75;rings(X,Y,R,-t*.6);const g=R*.7;oval(X,Y,g,g,.9);
-for(let i=1;i<4;i++)oval(X,Y,g*Math.cos(i*.4),g*Math.sin(i*.4)*.15+1,.3);
-for(let i=0;i<6;i++)oval(X,Y,Math.abs(Math.cos(t*.5+i*T/12))*g,g,.45);
-if(n==3)for(let k=0;k<4;k++){const y=35+k*55;x.beginPath();for(let i=0;i<w-60;i+=4)x.lineTo(w*2+30+i,y+Math.sin(i*.07*(k+1)+t*4)*Math.sin(i*.023+t)*20);line(.8-k*.12);x.strokeStyle='#333';x.strokeRect(w*2+20,y-24,w-40,48)}
-if(!still)requestAnimationFrame(draw)}
-requestAnimationFrame(draw)})();
 </script>

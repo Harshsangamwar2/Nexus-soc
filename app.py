@@ -106,6 +106,17 @@ def investigate_facts(alert):
     advice={"T1110":"Lock or reset the targeted account and block the source IP","T1059.001":"Isolate the host and review the decoded PowerShell","T1003":"Isolate the host and rotate credentials","T1136":"Verify the new account and disable it if unapproved"}
     report=dict(alert=alert["title"],technique=alert["technique"],risk=risk,why=alert["why"],evidence=hit,related=related[:50],correlated_alerts=sorted(set(linked)),iocs=iocs,
       recommendation=advice.get(alert["technique"],"Review the evidence and escalate if unexpected")+" (needs human approval)",analysis="Rule-based correlation; no LLM used")
+    first=min(alert["event_ids"]); ips={e.get("src_ip") for e in hit if e.get("src_ip")}
+    success=[e for e in related if str(e.get("EventID"))=="4624" and e.get("src_ip") in ips and e["id"]>first] if alert["technique"]=="T1110" else []
+    others=len(set(linked))-1
+    factors=[f"{alert['severity']} severity rule: {alert['risk']}"]
+    if others>0: factors.append(f"{others} other alert type(s) on the same user, host or IP: +{5*others}")
+    if success: factors.append("successful logon from the attacking IP after the failures: +15")
+    report["risk"]=min(100,alert["risk"]+5*max(0,others)+(15 if success else 0)); report["risk_factors"]=factors
+    report["verdict"]="Likely compromise: act now" if success else "Likely attack chain: escalate" if others>0 else "Suspicious: analyst review needed"
+    report["timeline"]=[{"id":e["id"],"flag":e["id"] in alert["event_ids"] or e in success,"text":" ".join(f"{k}={e[k]}" for k in ("EventID","src_ip","user","host","CommandLine") if e.get(k))} for e in related[:30]]
+    report["steps"]=[["get_alert",alert["title"]],["find_related_events",f"{len(related)} events share a user, host or IP"],["correlate_alerts",f"{others} other alert type(s) linked"],
+      ["check_logon_success",f"{len(success)} successful logon(s) after failures" if alert["technique"]=="T1110" else "not a logon alert"],["extract_iocs",f"{len(iocs['ips'])} IP(s), {len(iocs['sha256'])} hash(es)"],["map_mitre",alert["technique"]],["score_risk",f"{report['risk']}/100"],["verdict",report["verdict"]]]
     return report
 def investigate(alert):
     report=investigate_facts(alert)
@@ -159,6 +170,7 @@ def report():
         r=inc[a["id"]]["report"] if a["id"] in inc else None
         ids=set(a["event_ids"])
         out+=f"<h2>{e(a['title'])} ({e(a['severity'])}, risk {a['risk']})</h2><p>MITRE ATT&amp;CK {e(a['technique'])}. {e(a['why'])}</p>"
+        if r and r.get("verdict"): out+=f"<p><b>Verdict: {e(r['verdict'])}</b> (risk {r['risk']}/100)</p><p>{e('; '.join(r['risk_factors']))}</p><ol>"+"".join(f"<li>{e(n)}: {e(v)}</li>" for n,v in r["steps"])+"</ol>"
         if r: out+=f"<p><b>Recommendation:</b> {e(r['recommendation'])}</p><pre>{e(r['analysis'])}</pre>"
         else: out+="<p>Not yet investigated.</p>"
         out+="<h3>Evidence</h3><pre>"+e("\n".join(json.dumps(x) for x in ev if x["id"] in ids))+"</pre>"
